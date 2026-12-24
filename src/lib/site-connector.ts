@@ -1,4 +1,4 @@
-import { siteIdentity } from "@/config/site.identity";
+import { MASTER_API_BASE, MASTER_SITE_CODE } from "@/config/master-api";
 
 export type SitePost = {
   id: string;
@@ -31,10 +31,6 @@ export type SiteFeed<TPost = SitePost> = {
   posts: TPost[];
 };
 
-const API_BASE =
-  process.env.NEXT_PUBLIC_MASTER_PANEL_URL ||
-  process.env.NEXT_PUBLIC_MASTER_API_URL;
-const SITE_CODE = process.env.NEXT_PUBLIC_SITE_CODE || siteIdentity.code;
 const FEED_REVALIDATE_SECONDS = (() => {
   const parsed = Number(process.env.NEXT_PUBLIC_FEED_REVALIDATE_SECONDS ?? 300);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 300;
@@ -44,10 +40,8 @@ const REQUEST_TIMEOUT_MS = (() => {
   return Number.isFinite(parsed) && parsed >= 1000 ? parsed : 8000;
 })();
 
-const getPublicUrl = (path: string) => {
-  if (!API_BASE || !SITE_CODE) return null;
-  return `${API_BASE.replace(/\/$/, "")}/api/v1/public/${SITE_CODE}${path}`;
-};
+const getPublicUrl = (path: string) =>
+  `${MASTER_API_BASE}/api/v1/public/${MASTER_SITE_CODE}${path}`;
 
 const STALE_FALLBACK_SECONDS = (() => {
   const parsed = Number(process.env.NEXT_PUBLIC_STALE_FALLBACK_SECONDS ?? 86400);
@@ -79,7 +73,6 @@ async function fetchPublicJsonEx<T>(
   options?: { fresh?: boolean; timeoutMs?: number }
 ): Promise<{ data: T | null; status: number | null }> {
   const target = getPublicUrl(path);
-  if (!target) return { data: null, status: null };
 
   try {
     const signal =

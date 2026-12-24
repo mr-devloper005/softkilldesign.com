@@ -199,20 +199,27 @@
     border: 1px solid rgba(44, 104, 123, 0.12);
   }
 
-  .pin-board-grid {
+  .pin-board-grid,
+  .pin-masonry {
     column-gap: 1.2rem;
   }
 
   @media (min-width: 640px) {
-    .pin-board-grid {
+    .pin-board-grid,
+    .pin-masonry {
       column-count: 2;
     }
   }
 
   @media (min-width: 1024px) {
-    .pin-board-grid {
+    .pin-board-grid,
+    .pin-masonry {
       column-count: 4;
     }
+  }
+
+  .pin-item {
+    break-inside: avoid;
   }
 
   .pin-board-item {
