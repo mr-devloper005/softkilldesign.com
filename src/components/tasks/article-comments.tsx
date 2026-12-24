@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { MessageSquare, Trash2 } from "lucide-react";
+import { MASTER_API_BASE, MASTER_SITE_CODE } from "@/config/master-api";
 import type { SitePost } from "@/lib/site-connector";
 import { RichContent, formatRichHtml } from "@/components/shared/rich-content";
 import { Button } from "@/components/ui/button";
@@ -9,10 +10,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { loadFromStorage, saveToStorage, storageKeys } from "@/lib/local-storage";
 import type { User } from "@/types";
 
-const API_BASE =
-  process.env.NEXT_PUBLIC_MASTER_PANEL_URL ||
-  process.env.NEXT_PUBLIC_MASTER_API_URL;
-const SITE_CODE = process.env.NEXT_PUBLIC_SITE_CODE;
 const LOCAL_COMMENT_VERSION = "v2";
 const DAILY_COMMENT_LIMIT = 10;
 
@@ -36,8 +33,7 @@ type DisplayComment = {
 };
 
 const buildPublicUrl = (path: string) => {
-  if (!API_BASE || !SITE_CODE) return null;
-  return `${API_BASE.replace(/\/$/, "")}/api/v1/public/${SITE_CODE}${path}`;
+  return `${MASTER_API_BASE}/api/v1/public/${MASTER_SITE_CODE}${path}`;
 };
 
 const getContent = (post: SitePost) =>

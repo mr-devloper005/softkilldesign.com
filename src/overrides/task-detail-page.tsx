@@ -1,21 +1,20 @@
-'use client'
-
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import { ArrowRight, Bookmark, Globe, Mail, MapPin, Phone, Tag, UserRound, Trophy, Star, Award, HelpCircle, FileText, BookOpen, Lightbulb, Video, User, GraduationCap, TrendingUp, Plus, ShieldCheck, MessageSquare } from 'lucide-react'
+import { ArrowLeft, Globe, Mail, MapPin, Phone, UserRound } from 'lucide-react'
 import { NavbarShell } from '@/components/shared/navbar-shell'
 import { Footer } from '@/components/shared/footer'
+import { ContentImage } from '@/components/shared/content-image'
 import { TaskPostCard } from '@/components/shared/task-post-card'
 import { SchemaJsonLd } from '@/components/seo/schema-jsonld'
 import { RichContent, formatRichHtml } from '@/components/shared/rich-content'
-import { TaskImageCarousel } from '@/components/tasks/task-image-carousel'
-import { ArticleComments } from '@/components/tasks/article-comments'
-import { fetchTaskPostBySlug, fetchTaskPosts, buildPostUrl } from '@/lib/task-data'
+import { fetchTaskPostBySlug, fetchTaskPosts, buildPostUrl, getPostImages } from '@/lib/task-data'
+import { CATEGORY_OPTIONS, normalizeCategory } from '@/lib/categories'
 import { getTaskConfig, SITE_CONFIG, type TaskKey } from '@/lib/site-config'
 import type { SitePost } from '@/lib/site-connector'
-import { useState, useEffect } from 'react'
 
 export const TASK_DETAIL_PAGE_OVERRIDE_ENABLED = true
+
+const RELATED_LIMIT = 8
 
 type PostContent = Record<string, unknown>
 
@@ -23,258 +22,142 @@ function getContent(post: SitePost): PostContent {
   return post.content && typeof post.content === 'object' ? (post.content as PostContent) : {}
 }
 
-function getImages(post: SitePost, content: PostContent) {
-  const media = Array.isArray(post.media) ? post.media.map((item) => item?.url).filter(Boolean) : []
-  const contentImages = Array.isArray(content.images) ? content.images.filter((item): item is string => typeof item === 'string') : []
-  const logo = typeof content.logo === 'string' ? [content.logo] : []
-  const merged = [...media, ...contentImages, ...logo].filter((item): item is string => typeof item === 'string' && item.length > 0)
-  return merged.length ? merged : ['/placeholder.svg?height=1200&width=900']
-}
-
 function text(value: unknown) {
-  return typeof value === 'string' ? value : ''
+  return typeof value === 'string' ? value.trim() : ''
 }
 
-export function TaskDetailPageOverride({ task, slug }: { task: TaskKey; slug: string }) {
-  const [activeTab, setActiveTab] = useState('overview')
-  const [post, setPost] = useState<SitePost | null>(null)
-  const [loading, setLoading] = useState(true)
+function plainText(html: string) {
+  return html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+}
 
-  useEffect(() => {
-    fetchTaskPostBySlug(task, slug)
-      .then((data) => {
-        setPost(data)
-        setLoading(false)
-      })
-      .catch(() => {
-        setLoading(false)
-      })
-  }, [task, slug])
+function getCategorySlug(post: SitePost) {
+  return normalizeCategory(text(getContent(post).category))
+}
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-[#f8fbff] text-slate-950">
-        <NavbarShell />
-        <main className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
-          <div className="text-center">Loading...</div>
-        </main>
-      </div>
-    )
-  }
+async function getRelatedPosts(task: TaskKey, post: SitePost) {
+  const others = (await fetchTaskPosts(task, 30)).filter((item) => item.slug !== post.slug)
+  const category = getCategorySlug(post)
+  const sameCategory = others.filter((item) => getCategorySlug(item) === category)
+  const rest = others.filter((item) => getCategorySlug(item) !== category)
+  return [...sameCategory, ...rest].slice(0, RELATED_LIMIT)
+}
 
+export async function TaskDetailPageOverride({ task, slug }: { task: TaskKey; slug: string }) {
+  const post = await fetchTaskPostBySlug(task, slug)
   if (!post) notFound()
 
   const content = getContent(post)
   const taskConfig = getTaskConfig(task)
-  const images = getImages(post, content)
-  const description = text(content.description) || post.summary || 'Details coming soon.'
+  const taskLabel = taskConfig?.label || task
+  const route = taskConfig?.route || `/${task}`
+  const related = await getRelatedPosts(task, post)
+
+  // The API repeats the same files in `media` and `content.images`.
+  const [mainImage, ...moreImages] = Array.from(new Set(getPostImages(post)))
+  const body = text(content.body) || text(content.description) || text(post.summary)
+  const categorySlug = getCategorySlug(post)
+  const categoryName = CATEGORY_OPTIONS.find((item) => item.slug === categorySlug)?.name || categorySlug
+  const author = text(post.authorName)
   const location = text(content.address) || text(content.location)
-  const website = text(content.website)
+  const website = /^https?:\/\//i.test(text(content.website)) ? text(content.website) : ''
   const phone = text(content.phone)
   const email = text(content.email)
-  const category = text(content.category) || post.tags?.[0] || taskConfig?.label || task
-  const url = buildPostUrl(task, post.slug)
-
-  const tabs = [
-    { id: 'overview', label: 'Overview', icon: User },
-    { id: 'contributions', label: 'Contributions', icon: Trophy },
-    { id: 'certifications', label: 'Certifications', icon: Award },
-    { id: 'testimonials', label: 'Testimonials', icon: MessageSquare },
-    { id: 'endorsements', label: 'Endorsements', icon: ShieldCheck },
-  ]
-
-  const contentTypes = [
-    { id: 'questions', label: 'Questions', count: 0, icon: HelpCircle },
-    { id: 'solutions', label: 'Solutions', count: 0, icon: Lightbulb },
-    { id: 'articles', label: 'Articles', count: 0, icon: FileText },
-    { id: 'videos', label: 'Videos', count: 0, icon: Video },
-    { id: 'tutorials', label: 'Tutorials', count: 0, icon: BookOpen },
-    { id: 'posts', label: 'Posts', count: 0, icon: MessageSquare },
-  ]
+  const hasContact = Boolean(location || website || phone || email)
+  const highlights = Array.isArray(content.highlights)
+    ? content.highlights.filter((item): item is string => typeof item === 'string' && item.length > 0)
+    : []
+  const tags = (post.tags || []).filter((tag) => typeof tag === 'string' && tag && tag !== task)
 
   return (
-    <div className="min-h-screen bg-[#f8fbff] text-slate-950">
+    <div className="min-h-screen pin-shell text-[#24191a]">
       <NavbarShell />
-      <main className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
+      <main className="mx-auto max-w-[1500px] px-4 pb-14 pt-8 sm:px-6 lg:px-8">
         <SchemaJsonLd
           data={{
             '@context': 'https://schema.org',
             '@type': 'WebPage',
             headline: post.title,
-            description,
-            url,
+            description: text(post.metaDescription) || plainText(body),
+            url: `${SITE_CONFIG.baseUrl.replace(/\/$/, '')}${buildPostUrl(task, post.slug)}`,
+            ...(mainImage ? { image: mainImage } : {}),
           }}
         />
 
-        <Link href={taskConfig?.route || '/' + task} className="mb-6 inline-flex items-center gap-2 text-sm font-medium text-slate-600 hover:text-slate-950">
-          ← Back to {taskConfig?.label || task}
+        <Link href={route} className="mb-6 inline-flex items-center gap-2 text-sm font-semibold text-[#2c687b] hover:text-[#24191a]">
+          <ArrowLeft className="h-4 w-4" />
+          Back to {taskLabel}
         </Link>
 
-        {/* Header Section */}
-        <div className="rounded-[2rem] border border-slate-200 bg-white p-8 shadow-[0_24px_70px_rgba(15,23,42,0.08)] mb-6">
-          <div className="flex items-start justify-between gap-6">
-            <div className="flex items-start gap-6 flex-1">
-              {/* Logo */}
-              <div className="w-20 h-20 rounded-full bg-gray-300 flex items-center justify-center flex-shrink-0">
-                <span className="text-white text-3xl font-bold">{post.title.charAt(0)}</span>
+        <article className={mainImage ? 'grid gap-8 lg:grid-cols-[1.1fr_0.9fr] lg:items-start' : 'mx-auto max-w-4xl'}>
+          {mainImage ? (
+            <div className="min-w-0">
+              <div className="pin-surface overflow-hidden rounded-[2rem]">
+                <ContentImage src={mainImage} alt={post.title} className="mx-auto h-auto max-h-[80vh] w-full object-contain" priority />
               </div>
-              
-              {/* Company Info */}
-              <div className="flex-1">
-                <h1 className="text-3xl font-bold text-slate-900 mb-1">{post.title}</h1>
-                <p className="text-sm text-slate-600 mb-3">{category}</p>
-                
-                <div className="space-y-2 text-sm text-slate-600">
-                  {location && (
-                    <div className="flex items-center gap-2">
-                      <MapPin className="h-4 w-4" />
-                      <span>{location}</span>
-                    </div>
-                  )}
-                  {website && (
-                    <div className="flex items-center gap-2">
-                      <Globe className="h-4 w-4" />
-                      <a href={website} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline break-all">{website}</a>
-                    </div>
-                  )}
+              {moreImages.length ? (
+                <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3">
+                  {moreImages.map((src, index) => (
+                    <a key={src} href={src} target="_blank" rel="noreferrer" className="group block overflow-hidden rounded-[1.35rem] bg-white shadow-[0_18px_32px_rgba(44,104,123,0.1)]">
+                      <ContentImage src={src} alt={`${post.title} – image ${index + 2}`} className="aspect-square w-full object-cover transition duration-500 group-hover:scale-[1.03]" />
+                    </a>
+                  ))}
                 </div>
-              </div>
+              ) : null}
             </div>
+          ) : null}
 
+          <div className="pin-surface min-w-0 rounded-[2rem] p-6 sm:p-8 lg:sticky lg:top-28">
+            {categoryName ? (
+              <Link href={`${route}?category=${encodeURIComponent(categorySlug)}`} className="pin-badge">{categoryName}</Link>
+            ) : null}
+            <h1 className="mt-4 text-3xl font-semibold leading-tight text-[#24191a] sm:text-4xl">{post.title}</h1>
+            {author ? (
+              <p className="mt-4 flex items-center gap-2 text-sm text-[#5f4b4d]">
+                <UserRound className="h-4 w-4 text-[#2c687b]" />
+                {author}
+              </p>
+            ) : null}
+
+            <RichContent html={formatRichHtml(body)} className="mt-5 break-words text-[#5f4b4d] [&_a]:text-[#db1a1a] [&_a]:underline [&_a]:underline-offset-4" />
+
+            {highlights.length ? (
+              <ul className="mt-6 list-disc space-y-2 pl-5 text-sm leading-6 text-[#5f4b4d]">
+                {highlights.map((item) => <li key={item}>{item}</li>)}
+              </ul>
+            ) : null}
+
+            {hasContact ? (
+              <div className="mt-6 space-y-3 border-t border-[rgba(44,104,123,0.12)] pt-6 text-sm text-[#5f4b4d]">
+                {location ? <p className="flex gap-2"><MapPin className="h-4 w-4 shrink-0 text-[#2c687b]" />{location}</p> : null}
+                {website ? <p className="flex gap-2"><Globe className="h-4 w-4 shrink-0 text-[#2c687b]" /><a href={website} target="_blank" rel="noreferrer" className="break-all hover:underline">{website}</a></p> : null}
+                {phone ? <p className="flex gap-2"><Phone className="h-4 w-4 shrink-0 text-[#2c687b]" /><a href={`tel:${phone}`} className="hover:underline">{phone}</a></p> : null}
+                {email ? <p className="flex gap-2"><Mail className="h-4 w-4 shrink-0 text-[#2c687b]" /><a href={`mailto:${email}`} className="break-all hover:underline">{email}</a></p> : null}
+              </div>
+            ) : null}
+
+            {tags.length ? (
+              <div className="mt-6 flex flex-wrap gap-2">
+                {tags.map((tag) => (
+                  <Link key={tag} href={`/search?q=${encodeURIComponent(tag)}`} className="rounded-full border border-[rgba(44,104,123,0.12)] bg-white px-3 py-2 text-xs font-semibold text-[#2c687b]">{tag}</Link>
+                ))}
+              </div>
+            ) : null}
           </div>
+        </article>
 
-          {/* Navigation Tabs */}
-          <div className="mt-6 border-b border-slate-200">
-            <nav className="flex space-x-8">
-              {tabs.map((tab) => {
-                const Icon = tab.icon
-                const isActive = activeTab === tab.id
-                return (
-                  <button
-                    key={tab.id}
-                    onClick={() => setActiveTab(tab.id)}
-                    className={`
-                      flex items-center gap-2 py-4 px-1 border-b-2 font-medium text-sm whitespace-nowrap transition-colors duration-200
-                      ${isActive 
-                        ? 'border-blue-500 text-blue-600' 
-                        : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
-                      }
-                    `}
-                  >
-                    <Icon className="h-4 w-4" />
-                    {tab.label}
-                  </button>
-                )
-              })}
-            </nav>
-          </div>
-        </div>
-
-        {/* Main Content Grid */}
-        <div className="grid gap-6 lg:grid-cols-[1fr_350px]">
-          {/* Left Content Area */}
-          <div className="space-y-6">
-            {/* Activity Section */}
-            <div className="rounded-[2rem] border border-slate-200 bg-white p-6 shadow-[0_20px_60px_rgba(15,23,42,0.06)]">
-              <h2 className="text-lg font-semibold text-slate-900 mb-4 flex items-center gap-2">
-                <TrendingUp className="h-5 w-5 text-blue-500" />
-                Activity
-              </h2>
-              <div className="grid gap-3 sm:grid-cols-2 mb-6">
-                <div className="flex justify-between items-center">
-                  <span className="text-sm text-slate-600">Points this month</span>
-                  <span className="text-lg font-semibold text-slate-900">0</span>
-                </div>
-                <div className="flex justify-between items-center">
-                  <span className="text-sm text-slate-600">Total points</span>
-                  <span className="text-lg font-semibold text-slate-900">0</span>
-                </div>
-              </div>
-              
-              <h3 className="text-sm font-semibold text-slate-700 mb-3">Content Types</h3>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                {contentTypes.map((type) => {
-                  const Icon = type.icon
-                  return (
-                    <button
-                      key={type.id}
-                      className="flex items-center gap-2 p-3 rounded-xl border border-slate-200 hover:bg-slate-50 transition-colors"
-                    >
-                      <Icon className="h-4 w-4 text-slate-500" />
-                      <div className="text-left">
-                        <span className="text-sm text-slate-700 block">{type.label}</span>
-                        <span className="text-xs text-slate-500">{type.count}</span>
-                      </div>
-                    </button>
-                  )
-                })}
-              </div>
+        {related.length ? (
+          <section className="mt-14">
+            <div className="mb-6 flex items-center justify-between gap-4">
+              <h2 className="text-2xl font-semibold">More to explore</h2>
+              <Link href={route} className="text-sm font-semibold text-[#2c687b] hover:underline">View all</Link>
             </div>
-
-            {/* Professional Background */}
-            <div className="rounded-[2rem] border border-slate-200 bg-white p-6 shadow-[0_20px_60px_rgba(15,23,42,0.06)]">
-              <h2 className="text-lg font-semibold text-slate-900 mb-4 flex items-center gap-2">
-                <User className="h-5 w-5 text-slate-500" />
-                Professional Background
-              </h2>
-              <p className="text-sm text-slate-600">No Professional Background shown</p>
+            <div className={task === 'image' ? 'pin-masonry' : 'grid gap-6 sm:grid-cols-2 lg:grid-cols-4'}>
+              {related.map((item) => (
+                <TaskPostCard key={item.id} post={item} href={buildPostUrl(task, item.slug)} taskKey={task} />
+              ))}
             </div>
-
-            {/* Education */}
-            <div className="rounded-[2rem] border border-slate-200 bg-white p-6 shadow-[0_20px_60px_rgba(15,23,42,0.06)]">
-              <h2 className="text-lg font-semibold text-slate-900 mb-4 flex items-center gap-2">
-                <GraduationCap className="h-5 w-5 text-slate-500" />
-                Education
-              </h2>
-              <p className="text-sm text-slate-600">No Education Background shown</p>
-            </div>
-          </div>
-
-          {/* Right Sidebar - Level Progress */}
-          <div className="space-y-6">
-            <div className="rounded-[2rem] border border-slate-200 bg-white p-6 shadow-[0_24px_60px_rgba(15,23,42,0.08)]">
-              <div className="flex items-center justify-between mb-4">
-                <h2 className="text-lg font-semibold text-slate-900 flex items-center gap-2">
-                  <Star className="h-5 w-5 text-yellow-500" />
-                  Level Progress
-                </h2>
-                <button className="p-2 rounded-full hover:bg-slate-100 transition-colors">
-                  <Plus className="h-5 w-5 text-slate-500" />
-                </button>
-              </div>
-              
-              <div className="space-y-4">
-                <div className="flex justify-between items-center">
-                  <span className="text-sm text-slate-600">Current</span>
-                  <span className="text-lg font-semibold text-slate-900">Level 0</span>
-                </div>
-                
-                <div className="w-full bg-slate-200 rounded-full h-2">
-                  <div className="bg-blue-500 h-2 rounded-full" style={{ width: '0%' }}></div>
-                </div>
-                
-                <div className="flex justify-between items-center">
-                  <span className="text-xs text-slate-500">0 / 2,000 XP</span>
-                  <span className="text-xs text-slate-500">2,000 to level up</span>
-                </div>
-              </div>
-
-              <a href="#" className="mt-4 text-sm text-blue-600 hover:underline block">
-                What do levels mean?
-              </a>
-            </div>
-
-            {/* Images */}
-            {images.length > 0 && (
-              <div className="rounded-[2rem] border border-slate-200 bg-white p-6 shadow-[0_24px_60px_rgba(15,23,42,0.08)]">
-                <p className="text-xs font-semibold uppercase tracking-[0.24em] text-slate-500">Gallery</p>
-                <div className="mt-4 overflow-hidden rounded-[1.6rem]">
-                  <TaskImageCarousel images={images} />
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
+          </section>
+        ) : null}
       </main>
       <Footer />
     </div>
